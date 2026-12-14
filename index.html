@@ -1,0 +1,1924 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoicePDF — PDF Text-to-Speech Reader</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Merriweather:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            serif: ['Merriweather', 'Georgia', 'serif']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    html, body {
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+    .sentence-span {
+      cursor: pointer;
+      border-radius: 4px;
+      padding: 1px 3px;
+      margin: 0 -1px;
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+    .sentence-span:hover {
+      background-color: rgba(99, 102, 241, 0.14);
+    }
+    .dark .sentence-span:hover {
+      background-color: rgba(129, 140, 248, 0.22);
+    }
+    .sentence-active {
+      background-color: rgba(99, 102, 241, 0.22) !important;
+      color: #1e1b4b;
+      box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.18);
+    }
+    .dark .sentence-active {
+      background-color: rgba(129, 140, 248, 0.34) !important;
+      color: #ffffff;
+      box-shadow: 0 0 0 2px rgba(129, 140, 248, 0.25);
+    }
+    .dropzone-active {
+      border-color: #4f46e5 !important;
+      background-color: rgba(79, 70, 229, 0.06) !important;
+      transform: scale(1.01);
+    }
+    .dark .dropzone-active {
+      border-color: #818cf8 !important;
+      background-color: rgba(129, 140, 248, 0.12) !important;
+    }
+    /* Custom thin scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.4);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(148, 163, 184, 0.7);
+    }
+    @keyframes pulseBar {
+      0%, 100% { transform: scaleY(0.35); }
+      50% { transform: scaleY(1); }
+    }
+    .eq-bar {
+      display: inline-block;
+      width: 3px;
+      height: 14px;
+      border-radius: 9999px;
+      background: currentColor;
+      transform-origin: bottom;
+    }
+    .eq-playing .eq-bar:nth-child(1) { animation: pulseBar 0.7s ease-in-out infinite; }
+    .eq-playing .eq-bar:nth-child(2) { animation: pulseBar 0.55s ease-in-out 0.15s infinite; }
+    .eq-playing .eq-bar:nth-child(3) { animation: pulseBar 0.8s ease-in-out 0.3s infinite; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen flex flex-col overflow-x-hidden transition-colors duration-200">
+
+  <!-- Hidden File Input -->
+  <input type="file" id="pdfFileInput" accept="application/pdf,.pdf" class="hidden" />
+
+  <!-- Top Header -->
+  <header class="sticky top-0 z-30 bg-white/90 dark:bg-slate-900/90 backdrop-blur border-b border-slate-200 dark:border-slate-800">
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
+      <!-- Brand -->
+      <div class="flex items-center gap-2.5 min-w-0">
+        <button id="toggleSidebarBtn" type="button" title="Toggle Pages" class="lg:hidden hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
+          <i data-lucide="panel-left" class="w-5 h-5"></i>
+        </button>
+        <div class="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+          <i data-lucide="audio-lines" class="w-4 h-4"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span class="font-bold text-base tracking-tight text-slate-900 dark:text-white">VoicePDF</span>
+            <span id="docTitleBadge" class="hidden truncate max-w-[200px] md:max-w-[300px] text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Header Actions -->
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button id="uploadHeaderBtn" type="button" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-colors whitespace-nowrap">
+          <i data-lucide="upload" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
+          <span>Upload<span class="hidden sm:inline"> PDF</span></span>
+        </button>
+
+        <div id="fontControls" class="hidden sm:flex items-center border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden">
+          <button id="fontDecBtn" type="button" title="Decrease font size" class="px-2 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">A-</button>
+          <button id="fontIncBtn" type="button" title="Increase font size" class="px-2 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border-l border-slate-200 dark:border-slate-700 transition-colors">A+</button>
+        </div>
+
+        <button id="toggleSettingsBtn" type="button" title="Voice Settings" class="xl:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+          <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+        </button>
+
+        <button id="themeToggleBtn" type="button" title="Toggle Dark Mode" class="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+          <i id="themeIcon" data-lucide="moon" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Notification -->
+  <div id="toastContainer" class="fixed top-16 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Main Content Area -->
+  <main class="flex-1 flex flex-col max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 pb-32">
+
+    <!-- Empty / Upload State -->
+    <section id="uploadView" class="flex-1 flex flex-col items-center justify-center py-6 sm:py-10">
+      <div class="w-full max-w-2xl">
+        <div class="text-center mb-7">
+          <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60 mb-3">
+            <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+            <span>100% Browser-Based &amp; Private</span>
+          </div>
+          <h1 class="text-2xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white mb-2.5">
+            Turn any PDF into spoken audio
+          </h1>
+          <p class="text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-lg mx-auto">
+            Upload a PDF to extract its text and listen aloud with live sentence highlighting, custom voices, and speed control.
+          </p>
+        </div>
+
+        <!-- Dropzone -->
+        <div id="dropZone" class="group relative rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 sm:p-12 text-center cursor-pointer transition-all duration-200 hover:border-indigo-400 dark:hover:border-indigo-500 shadow-sm">
+          <div class="w-14 h-14 mx-auto mb-4 rounded-2xl bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-400 flex items-center justify-center group-hover:scale-105 transition-transform">
+            <i data-lucide="file-up" class="w-7 h-7"></i>
+          </div>
+          <h2 class="text-base sm:text-lg font-semibold text-slate-900 dark:text-white mb-1">
+            Drop your PDF here, or click to browse
+          </h2>
+          <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mb-5">
+            Supports multi-page text PDFs in English, Hindi, and other browser-supported languages
+          </p>
+          <div class="flex flex-wrap items-center justify-center gap-3">
+            <button id="browsePdfBtn" type="button" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-colors">
+              <i data-lucide="folder-open" class="w-4 h-4"></i>
+              <span>Choose PDF File</span>
+            </button>
+            <button id="loadSampleBtn" type="button" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 transition-colors">
+              <i data-lucide="sparkles" class="w-4 h-4 text-indigo-500"></i>
+              <span>Try Sample Document</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Feature highlights -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-6">
+          <div class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 flex items-start gap-3">
+            <div class="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 shrink-0">
+              <i data-lucide="highlighter" class="w-4 h-4"></i>
+            </div>
+            <div>
+              <div class="text-sm font-semibold text-slate-900 dark:text-white">Click-to-Speak</div>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Tap any sentence to jump straight to that spot.</p>
+            </div>
+          </div>
+          <div class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 flex items-start gap-3">
+            <div class="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 shrink-0">
+              <i data-lucide="gauge" class="w-4 h-4"></i>
+            </div>
+            <div>
+              <div class="text-sm font-semibold text-slate-900 dark:text-white">Speed &amp; Voices</div>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Adjust speed from 0.5x to 2x and choose any system voice.</p>
+            </div>
+          </div>
+          <div class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 flex items-start gap-3">
+            <div class="p-2 rounded-lg bg-sky-50 dark:bg-sky-950/50 text-sky-600 dark:text-sky-400 shrink-0">
+              <i data-lucide="book-open" class="w-4 h-4"></i>
+            </div>
+            <div>
+              <div class="text-sm font-semibold text-slate-900 dark:text-white">Multi-Page Flow</div>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Browse pages, search text, and auto-advance smoothly.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Loading Progress View -->
+    <section id="loadingView" class="hidden flex-1 flex flex-col items-center justify-center py-16">
+      <div class="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center shadow-sm">
+        <div class="w-12 h-12 mx-auto mb-4 rounded-xl bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+          <i data-lucide="loader-2" class="w-6 h-6 animate-spin"></i>
+        </div>
+        <h2 id="loadingTitle" class="text-base font-semibold text-slate-900 dark:text-white mb-1">Reading PDF...</h2>
+        <p id="loadingSubtitle" class="text-xs text-slate-500 dark:text-slate-400 mb-4">Extracting text from pages</p>
+        <div class="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+          <div id="loadingBar" class="h-full bg-indigo-600 rounded-full transition-all duration-200" style="width: 10%"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Reader Workspace -->
+    <section id="readerView" class="hidden flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+      <!-- Left Sidebar: Pages & Search -->
+      <aside id="pagesSidebar" class="hidden lg:flex lg:col-span-3 xl:col-span-2 flex-col bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden sticky top-20 max-h-[calc(100vh-11rem)]">
+        <div class="p-3 border-b border-slate-200 dark:border-slate-800">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Pages</span>
+            <span id="pageCountPill" class="text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">0</span>
+          </div>
+          <div class="relative">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input id="searchInput" type="text" placeholder="Find in PDF..." class="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/40" />
+            <button id="clearSearchBtn" type="button" class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
+              <i data-lucide="x" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+          <div id="searchStatus" class="hidden text-[11px] text-indigo-600 dark:text-indigo-400 mt-1.5 font-medium"></div>
+        </div>
+        <div id="pageListContainer" class="flex-1 overflow-y-auto p-2 space-y-1"></div>
+      </aside>
+
+      <!-- Center: Document Reader -->
+      <div class="lg:col-span-9 xl:col-span-7 flex flex-col gap-4 min-w-0">
+        <!-- Page Toolbar -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2 min-w-0">
+            <button id="prevPageBtn" type="button" title="Previous Page" class="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+              <i data-lucide="chevron-left" class="w-4 h-4"></i>
+            </button>
+            <span id="currentPageLabel" class="text-sm font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap">Page 1 of 1</span>
+            <button id="nextPageBtn" type="button" title="Next Page" class="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+              <i data-lucide="chevron-right" class="w-4 h-4"></i>
+            </button>
+          </div>
+
+          <div class="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+            <span id="pageStatsLabel">0 words</span>
+            <span class="text-slate-300 dark:text-slate-700">•</span>
+            <button id="ocrPageBtn" type="button" title="Re-read this page visually using OCR (fixes garbled Hindi/custom PDF fonts & scans)" class="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 font-semibold transition-colors">
+              <i data-lucide="scan-text" class="w-3.5 h-3.5"></i>
+              <span>Smart OCR</span>
+            </button>
+            <span class="text-slate-300 dark:text-slate-700">•</span>
+            <button id="editPageTextBtn" type="button" class="inline-flex items-center gap-1 hover:text-indigo-600 dark:hover:text-indigo-400 font-medium transition-colors">
+              <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+              <span>Edit text</span>
+            </button>
+            <span class="text-slate-300 dark:text-slate-700">•</span>
+            <button id="copyPageTextBtn" type="button" class="inline-flex items-center gap-1 hover:text-indigo-600 dark:hover:text-indigo-400 font-medium transition-colors">
+              <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+              <span>Copy text</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Garbled Font / Broken Encoding Detection Banner -->
+        <div id="garbledNotice" class="hidden rounded-2xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/90 dark:bg-indigo-950/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-start gap-2.5">
+            <i data-lucide="sparkles" class="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5"></i>
+            <div>
+              <h3 class="text-xs sm:text-sm font-semibold text-indigo-950 dark:text-indigo-100">Broken PDF font encoding detected on this page</h3>
+              <p class="text-xs text-indigo-800/90 dark:text-indigo-300/80 mt-0.5">
+                This PDF has a corrupted text layer (common in Hindi/Devanagari PDFs). Run Smart OCR to read the visual page cleanly.
+              </p>
+            </div>
+          </div>
+          <button id="fixGarbledOcrBtn" type="button" class="shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-colors">
+            <i data-lucide="scan-text" class="w-3.5 h-3.5"></i>
+            <span>Fix with Smart OCR</span>
+          </button>
+        </div>
+
+        <!-- OCR In-Progress Banner -->
+        <div id="ocrProgressBox" class="hidden rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <div class="flex items-center gap-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+              <i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i>
+              <span id="ocrStatusText">Running Smart OCR...</span>
+            </div>
+            <span id="ocrPctText" class="text-xs font-semibold text-slate-500 dark:text-slate-400">0%</span>
+          </div>
+          <div class="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+            <div id="ocrProgressBar" class="h-full bg-indigo-600 rounded-full transition-all duration-200" style="width: 5%"></div>
+          </div>
+        </div>
+
+        <!-- Scanned/Empty Page Warning -->
+        <div id="emptyPageNotice" class="hidden rounded-2xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-start gap-3">
+            <i data-lucide="alert-triangle" class="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5"></i>
+            <div>
+              <h3 class="text-sm font-semibold text-amber-900 dark:text-amber-200">No selectable text on this page</h3>
+              <p class="text-xs text-amber-800/90 dark:text-amber-300/80 mt-1">
+                This page appears to be a scanned image without embedded text. Use Smart OCR to extract and speak it.
+              </p>
+            </div>
+          </div>
+          <button id="emptyOcrBtn" type="button" class="shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white shadow-sm transition-colors">
+            <i data-lucide="scan-text" class="w-3.5 h-3.5"></i>
+            <span>Run Smart OCR</span>
+          </button>
+        </div>
+
+        <!-- Text Reader Card -->
+        <article id="readerArticle" class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 sm:p-8 md:p-10 min-h-[420px]">
+          <div id="pageEditorBox" class="hidden space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-slate-600 dark:text-slate-300">Edit page text (blank lines separate paragraphs)</span>
+              <div class="flex items-center gap-2">
+                <button id="cancelPageEditBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors">Cancel</button>
+                <button id="savePageEditBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors">Save &amp; Apply</button>
+              </div>
+            </div>
+            <textarea id="pageEditorTextarea" rows="14" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 text-sm font-sans leading-relaxed text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"></textarea>
+          </div>
+          <div id="readerContent" class="font-serif leading-relaxed text-slate-800 dark:text-slate-200 space-y-4" style="font-size: 18px;"></div>
+        </article>
+      </div>
+
+      <!-- Right Sidebar: Voice & Playback Settings -->
+      <aside id="settingsSidebar" class="hidden xl:flex xl:col-span-3 flex-col bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-5 sticky top-20 max-h-[calc(100vh-11rem)] overflow-y-auto">
+        <div class="flex items-center justify-between">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Voice &amp; Audio</h3>
+          <button id="closeSettingsBtn" type="button" class="xl:hidden p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <!-- Language Filter -->
+        <div>
+          <label for="langFilterSelect" class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Language Filter</label>
+          <select id="langFilterSelect" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/40">
+            <option value="all">All Languages</option>
+          </select>
+        </div>
+
+        <!-- Voice Selector -->
+        <div>
+          <label for="voiceSelect" class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Voice</label>
+          <select id="voiceSelect" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/40">
+            <option value="">Loading voices...</option>
+          </select>
+        </div>
+
+        <!-- Speed Control -->
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label for="rateSlider" class="text-xs font-medium text-slate-700 dark:text-slate-300">Reading Speed</label>
+            <span id="rateValueLabel" class="text-xs font-semibold text-indigo-600 dark:text-indigo-400">1.0x</span>
+          </div>
+          <input id="rateSlider" type="range" min="0.5" max="2.0" step="0.1" value="1.0" class="w-full accent-indigo-600 cursor-pointer" />
+          <div class="grid grid-cols-4 gap-1.5 mt-2">
+            <button type="button" data-rate="0.75" class="rate-preset-btn py-1 rounded-lg text-[11px] font-medium border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">0.75x</button>
+            <button type="button" data-rate="1.0" class="rate-preset-btn py-1 rounded-lg text-[11px] font-medium border border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300">1.0x</button>
+            <button type="button" data-rate="1.25" class="rate-preset-btn py-1 rounded-lg text-[11px] font-medium border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">1.25x</button>
+            <button type="button" data-rate="1.5" class="rate-preset-btn py-1 rounded-lg text-[11px] font-medium border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">1.5x</button>
+          </div>
+        </div>
+
+        <!-- Pitch Control -->
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label for="pitchSlider" class="text-xs font-medium text-slate-700 dark:text-slate-300">Pitch</label>
+            <span id="pitchValueLabel" class="text-xs font-semibold text-indigo-600 dark:text-indigo-400">1.0</span>
+          </div>
+          <input id="pitchSlider" type="range" min="0.5" max="1.5" step="0.1" value="1.0" class="w-full accent-indigo-600 cursor-pointer" />
+        </div>
+
+        <!-- Smart OCR Settings -->
+        <div class="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+          <div class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Smart OCR (Hindi / Scans)</div>
+          <div>
+            <label for="ocrLangSelect" class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">OCR Language</label>
+            <select id="ocrLangSelect" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/40">
+              <option value="hin+eng" selected>Hindi + English</option>
+              <option value="hin">Hindi (Devanagari only)</option>
+              <option value="eng">English only</option>
+            </select>
+          </div>
+          <label class="flex items-center justify-between cursor-pointer" title="Automatically run Smart OCR when opening pages with broken fonts or scans">
+            <span class="text-xs font-medium text-slate-700 dark:text-slate-300">Auto-OCR pages as I read</span>
+            <input id="autoOcrToggle" type="checkbox" class="w-4 h-4 accent-indigo-600 rounded cursor-pointer" />
+          </label>
+        </div>
+
+        <!-- Toggles -->
+        <div class="space-y-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+          <label class="flex items-center justify-between cursor-pointer" title="Automatically strip PDF symbols, bullets, ligatures, and unreadable special characters">
+            <span class="text-xs font-medium text-slate-700 dark:text-slate-300">Clean special characters</span>
+            <input id="cleanSpeechToggle" type="checkbox" checked class="w-4 h-4 accent-indigo-600 rounded cursor-pointer" />
+          </label>
+          <label class="flex items-center justify-between cursor-pointer">
+            <span class="text-xs font-medium text-slate-700 dark:text-slate-300">Auto-advance pages</span>
+            <input id="autoAdvanceToggle" type="checkbox" checked class="w-4 h-4 accent-indigo-600 rounded cursor-pointer" />
+          </label>
+          <label class="flex items-center justify-between cursor-pointer">
+            <span class="text-xs font-medium text-slate-700 dark:text-slate-300">Auto-scroll to active line</span>
+            <input id="autoScrollToggle" type="checkbox" checked class="w-4 h-4 accent-indigo-600 rounded cursor-pointer" />
+          </label>
+        </div>
+
+        <!-- Shortcuts Hint -->
+        <div class="pt-3 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 space-y-1">
+          <div class="font-semibold text-slate-600 dark:text-slate-300 mb-1">Keyboard Shortcuts</div>
+          <div class="flex justify-between"><span>Play / Pause</span><kbd class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono">Space</kbd></div>
+          <div class="flex justify-between"><span>Prev / Next Sentence</span><kbd class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono">← / →</kbd></div>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <!-- Sticky Bottom Audio Player Bar -->
+  <footer id="playerBar" class="hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 shadow-lg">
+    <!-- Top Progress Strip -->
+    <div class="w-full h-1 bg-slate-200 dark:bg-slate-800 cursor-pointer" id="progressTrack" title="Click to jump within current page">
+      <div id="progressFill" class="h-full bg-indigo-600 transition-all duration-200" style="width: 0%"></div>
+    </div>
+
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-3">
+      <!-- Left: Status -->
+      <div class="flex items-center gap-2.5 min-w-0 flex-1">
+        <div id="eqIndicator" class="hidden sm:flex items-end gap-0.5 text-indigo-600 dark:text-indigo-400 h-4 shrink-0">
+          <span class="eq-bar"></span>
+          <span class="eq-bar"></span>
+          <span class="eq-bar"></span>
+        </div>
+        <div class="min-w-0">
+          <div id="playerStatusLine" class="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">Ready to read</div>
+          <div id="playerMetaLine" class="text-[11px] text-slate-500 dark:text-slate-400 truncate">Page 1 • Sentence 1 of 1</div>
+        </div>
+      </div>
+
+      <!-- Center: Transport Controls -->
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button id="prevSentenceBtn" type="button" title="Previous Sentence" class="p-2 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+          <i data-lucide="skip-back" class="w-4 h-4"></i>
+        </button>
+        <button id="playPauseBtn" type="button" title="Play / Pause (Space)" class="w-11 h-11 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white flex items-center justify-center shadow-md transition-transform active:scale-95">
+          <i id="playPauseIcon" data-lucide="play" class="w-5 h-5 fill-current"></i>
+        </button>
+        <button id="nextSentenceBtn" type="button" title="Next Sentence" class="p-2 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+          <i data-lucide="skip-forward" class="w-4 h-4"></i>
+        </button>
+        <button id="stopBtn" type="button" title="Stop" class="p-2 rounded-full text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+          <i data-lucide="square" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Right: Quick Speed & Time Remaining -->
+      <div class="hidden md:flex items-center justify-end gap-3 flex-1">
+        <span id="timeRemainingLabel" class="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">~0 min left</span>
+        <button id="quickRateBtn" type="button" title="Cycle reading speed" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors">
+          1.0x
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Mobile Drawer Overlay -->
+  <div id="drawerBackdrop" class="hidden fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-xs"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // Configure PDF.js worker
+      if (window.pdfjsLib) {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      }
+
+      // Application State
+      const state = {
+        docTitle: '',
+        pdfDoc: null,
+        pages: [], // [{ pageNum, paragraphs: [[sentenceText, ...]], sentences: [{ text, paragraphIdx }], wordCount, isOcr, isGarbled }]
+        ocrLang: 'hin+eng',
+        autoOcr: false,
+        isOcrRunning: false,
+        ocrWorker: null,
+        ocrWorkerLang: '',
+        userChoseVoice: false,
+        currentPageIdx: 0,
+        currentSentenceIdx: 0,
+        isPlaying: false,
+        isPaused: false,
+        speechSessionId: 0,
+        voices: [],
+        selectedVoiceURI: '',
+        langFilter: 'all',
+        rate: 1.0,
+        pitch: 1.0,
+        cleanSpecialChars: true,
+        isEditingPage: false,
+        autoAdvance: true,
+        autoScroll: true,
+        fontSize: 18,
+        searchQuery: '',
+        darkMode: false
+      };
+
+      // DOM References
+      const els = {
+        pdfFileInput: document.getElementById('pdfFileInput'),
+        uploadView: document.getElementById('uploadView'),
+        loadingView: document.getElementById('loadingView'),
+        loadingTitle: document.getElementById('loadingTitle'),
+        loadingSubtitle: document.getElementById('loadingSubtitle'),
+        loadingBar: document.getElementById('loadingBar'),
+        readerView: document.getElementById('readerView'),
+        dropZone: document.getElementById('dropZone'),
+        browsePdfBtn: document.getElementById('browsePdfBtn'),
+        loadSampleBtn: document.getElementById('loadSampleBtn'),
+        uploadHeaderBtn: document.getElementById('uploadHeaderBtn'),
+        docTitleBadge: document.getElementById('docTitleBadge'),
+        toggleSidebarBtn: document.getElementById('toggleSidebarBtn'),
+        pagesSidebar: document.getElementById('pagesSidebar'),
+        pageCountPill: document.getElementById('pageCountPill'),
+        pageListContainer: document.getElementById('pageListContainer'),
+        searchInput: document.getElementById('searchInput'),
+        clearSearchBtn: document.getElementById('clearSearchBtn'),
+        searchStatus: document.getElementById('searchStatus'),
+        prevPageBtn: document.getElementById('prevPageBtn'),
+        nextPageBtn: document.getElementById('nextPageBtn'),
+        currentPageLabel: document.getElementById('currentPageLabel'),
+        pageStatsLabel: document.getElementById('pageStatsLabel'),
+        ocrPageBtn: document.getElementById('ocrPageBtn'),
+        editPageTextBtn: document.getElementById('editPageTextBtn'),
+        copyPageTextBtn: document.getElementById('copyPageTextBtn'),
+        garbledNotice: document.getElementById('garbledNotice'),
+        fixGarbledOcrBtn: document.getElementById('fixGarbledOcrBtn'),
+        ocrProgressBox: document.getElementById('ocrProgressBox'),
+        ocrStatusText: document.getElementById('ocrStatusText'),
+        ocrPctText: document.getElementById('ocrPctText'),
+        ocrProgressBar: document.getElementById('ocrProgressBar'),
+        emptyPageNotice: document.getElementById('emptyPageNotice'),
+        emptyOcrBtn: document.getElementById('emptyOcrBtn'),
+        ocrLangSelect: document.getElementById('ocrLangSelect'),
+        autoOcrToggle: document.getElementById('autoOcrToggle'),
+        readerArticle: document.getElementById('readerArticle'),
+        pageEditorBox: document.getElementById('pageEditorBox'),
+        pageEditorTextarea: document.getElementById('pageEditorTextarea'),
+        savePageEditBtn: document.getElementById('savePageEditBtn'),
+        cancelPageEditBtn: document.getElementById('cancelPageEditBtn'),
+        readerContent: document.getElementById('readerContent'),
+        settingsSidebar: document.getElementById('settingsSidebar'),
+        toggleSettingsBtn: document.getElementById('toggleSettingsBtn'),
+        closeSettingsBtn: document.getElementById('closeSettingsBtn'),
+        drawerBackdrop: document.getElementById('drawerBackdrop'),
+        langFilterSelect: document.getElementById('langFilterSelect'),
+        voiceSelect: document.getElementById('voiceSelect'),
+        rateSlider: document.getElementById('rateSlider'),
+        rateValueLabel: document.getElementById('rateValueLabel'),
+        pitchSlider: document.getElementById('pitchSlider'),
+        pitchValueLabel: document.getElementById('pitchValueLabel'),
+        cleanSpeechToggle: document.getElementById('cleanSpeechToggle'),
+        autoAdvanceToggle: document.getElementById('autoAdvanceToggle'),
+        autoScrollToggle: document.getElementById('autoScrollToggle'),
+        playerBar: document.getElementById('playerBar'),
+        progressTrack: document.getElementById('progressTrack'),
+        progressFill: document.getElementById('progressFill'),
+        eqIndicator: document.getElementById('eqIndicator'),
+        playerStatusLine: document.getElementById('playerStatusLine'),
+        playerMetaLine: document.getElementById('playerMetaLine'),
+        prevSentenceBtn: document.getElementById('prevSentenceBtn'),
+        playPauseBtn: document.getElementById('playPauseBtn'),
+        playPauseIcon: document.getElementById('playPauseIcon'),
+        nextSentenceBtn: document.getElementById('nextSentenceBtn'),
+        stopBtn: document.getElementById('stopBtn'),
+        timeRemainingLabel: document.getElementById('timeRemainingLabel'),
+        quickRateBtn: document.getElementById('quickRateBtn'),
+        fontDecBtn: document.getElementById('fontDecBtn'),
+        fontIncBtn: document.getElementById('fontIncBtn'),
+        themeToggleBtn: document.getElementById('themeToggleBtn'),
+        themeIcon: document.getElementById('themeIcon'),
+        toastContainer: document.getElementById('toastContainer')
+      };
+
+      // Helpers
+      function showToast(message, type) {
+        const toast = document.createElement('div');
+        const colors = type === 'error'
+          ? 'bg-rose-600 text-white'
+          : type === 'success'
+            ? 'bg-emerald-600 text-white'
+            : 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900';
+        toast.className = 'pointer-events-auto px-4 py-2.5 rounded-xl text-xs font-medium shadow-lg transition-all duration-200 ' + colors;
+        toast.textContent = message;
+        els.toastContainer.appendChild(toast);
+        setTimeout(function () {
+          toast.style.opacity = '0';
+          toast.style.transform = 'translateY(-6px)';
+          setTimeout(function () { toast.remove(); }, 220);
+        }, 2800);
+      }
+
+      function refreshIcons() {
+        if (window.lucide && typeof window.lucide.createIcons === 'function') {
+          window.lucide.createIcons();
+        }
+      }
+
+      function countWords(text) {
+        const trimmed = (text || '').trim();
+        if (!trimmed) return 0;
+        return trimmed.split(/\s+/).length;
+      }
+
+      // Strip auto-generated PDF special characters, ligatures, PUA glyphs, bullets, and control chars
+      function cleanExtractedText(raw) {
+        if (!raw) return '';
+        let text = String(raw);
+
+        // Normalize common Latin ligatures & typographic punctuation
+        text = text
+          .replace(/\uFB00/g, 'ff')
+          .replace(/\uFB01/g, 'fi')
+          .replace(/\uFB02/g, 'fl')
+          .replace(/\uFB03/g, 'ffi')
+          .replace(/\uFB04/g, 'ffl')
+          .replace(/[\uFB05\uFB06]/g, 'st')
+          .replace(/[\u201C\u201D\u201E\u00AB\u00BB]/g, '"')
+          .replace(/[\u2018\u2019\u201A]/g, "'")
+          .replace(/[\u2013\u2014\u2212]/g, ' - ')
+          .replace(/\u2026/g, '...');
+
+        // Remove control chars, soft hyphens, zero-width spaces, BOM, replacement char, Private Use Area glyphs
+        text = text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u200B\uFEFF\uFFFD\uE000-\uF8FF]/g, '');
+
+        // Remove stray ZWNJ/ZWJ when surrounded by ASCII/spaces (keeps Indic conjuncts intact)
+        text = text.replace(/(?<=[\x00-\x7F]|^)[\u200C\u200D]+|(?=[\x00-\x7F]|$)[\u200C\u200D]+/g, '');
+
+        // Remove PDF decorative glyphs: box drawing, block elements, geometric shapes, bullets, dingbats, arrows
+        text = text.replace(/[\u2022\u2023\u2043\u2500-\u27BF\u2B00-\u2BFF\uFFF0-\uFFFF]/g, ' ');
+
+        // Remove stray decorative/markdown symbols & repeated leaders (e.g., ".......", "_____", "-----", "|||")
+        text = text
+          .replace(/\.{4,}/g, ' ')
+          .replace(/_{2,}/g, ' ')
+          .replace(/-{3,}/g, ' ')
+          .replace(/={2,}/g, ' ')
+          .replace(/~{2,}/g, ' ')
+          .replace(/\*{2,}/g, ' ')
+          .replace(/#{2,}/g, ' ')
+          .replace(/[\|`~^\\©®™§¶†‡¤¦¬¯°±µ·¸¹º¼½¾]/g, ' ');
+
+        // Clean stray spaces before punctuation and collapse whitespace
+        text = text
+          .replace(/\s+([,.;:!?।])/g, '$1')
+          .replace(/([(\[{])\s+/g, '$1')
+          .replace(/\s+([)\]}])/g, '$1')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        return text;
+      }
+
+      // Extra pass right before TTS so voices don't stumble over URLs, footnotes, or stray symbols
+      function prepareTextForSpeech(text) {
+        if (!text) return '';
+        if (!state.cleanSpecialChars) return text;
+
+        let s = cleanExtractedText(text);
+        // Avoid spelling out long URLs
+        s = s.replace(/https?:\/\/\S+|www\.\S+/gi, ' ');
+        // Strip numeric footnote citations like [1] or [12, 13]
+        s = s.replace(/\[\s*\d+(?:\s*[-,]\s*\d+)*\s*\]/g, '');
+        // Strip empty brackets/parentheses
+        s = s.replace(/\(\s*\)|\[\s*\]|\{\s*\}/g, '');
+        // Smooth slashes between words and remove remaining stray symbols TTS reads literally
+        s = s.replace(/([A-Za-z])\s*\/\s*([A-Za-z])/g, '$1 or $2');
+        s = s.replace(/[*_#@<>]/g, ' ');
+        // Collapse repeated punctuation
+        s = s.replace(/([.!?।])\1+/g, '$1');
+        return s.replace(/\s+/g, ' ').trim();
+      }
+
+      function hasSpeakableContent(text) {
+        if (!text) return false;
+        // Must contain at least one letter or digit (Unicode-aware, supports English, Hindi, etc.)
+        try {
+          return /[\p{L}\p{N}]/u.test(text);
+        } catch (e) {
+          return /[A-Za-z0-9\u0900-\u097F]/.test(text);
+        }
+      }
+
+      // Split raw paragraph into speakable sentences (supports English & Devanagari danda)
+      function splitIntoSentences(paragraph) {
+        const cleaned = cleanExtractedText(paragraph);
+        if (!cleaned) return [];
+
+        // Split on sentence-ending punctuation followed by space or end
+        const rawParts = cleaned.match(/[^.!?।]+[.!?।]+["”’')\]]*|[^.!?।]+$/g) || [cleaned];
+        const result = [];
+
+        for (let i = 0; i < rawParts.length; i++) {
+          const part = rawParts[i].trim();
+          if (!part) continue;
+
+          // Keep chunks <= 240 chars to prevent Chrome SpeechSynthesis stalls
+          if (part.length <= 240) {
+            result.push(part);
+          } else {
+            const subParts = part.split(/(?<=[,;:])\s+/);
+            let buffer = '';
+            for (let j = 0; j < subParts.length; j++) {
+              const piece = subParts[j];
+              if ((buffer + ' ' + piece).trim().length > 220 && buffer) {
+                result.push(buffer.trim());
+                buffer = piece;
+              } else {
+                buffer = (buffer + ' ' + piece).trim();
+              }
+            }
+            if (buffer.trim()) result.push(buffer.trim());
+          }
+        }
+        return result;
+      }
+
+      function buildPageModel(pageNum, paragraphTexts) {
+        const paragraphs = [];
+        const sentences = [];
+        let wordCount = 0;
+
+        for (let p = 0; p < paragraphTexts.length; p++) {
+          const sList = splitIntoSentences(paragraphTexts[p]);
+          if (sList.length === 0) continue;
+          const pIdx = paragraphs.length;
+          const sentenceObjs = [];
+          for (let s = 0; s < sList.length; s++) {
+            const globalIdx = sentences.length;
+            const obj = { idx: globalIdx, text: sList[s], paragraphIdx: pIdx };
+            sentences.push(obj);
+            sentenceObjs.push(obj);
+            wordCount += countWords(sList[s]);
+          }
+          paragraphs.push(sentenceObjs);
+        }
+
+        const combinedText = sentences.map(function (s) { return s.text; }).join(' ');
+        const isGarbled = detectGarbledText(combinedText);
+        return { pageNum: pageNum, paragraphs: paragraphs, sentences: sentences, wordCount: wordCount, isOcr: false, isGarbled: isGarbled };
+      }
+
+      // Detect broken Hindi/Devanagari ToUnicode CMap or visual-order font corruption
+      function detectGarbledText(text) {
+        if (!text || text.length < 20) return false;
+        const devanagariChars = (text.match(/[\u0900-\u097F]/g) || []).length;
+        if (devanagariChars < 12) return false;
+
+        // Telltale corruption patterns in broken Hindi PDFs:
+        // 1. Dependent vowel sign (matra) or anusvara/halant at start of a word (e.g., " िह", " ान", " ं")
+        const leadingMatras = (text.match(/(?:^|\s)[\u0901-\u0903\u093A-\u094F\u0951-\u0957\u0962\u0963]/g) || []).length;
+        // 2. Halant followed by space or punctuation (e.g., "ग्रं् है", "ब् द", "प्रश् न")
+        const danglingHalants = (text.match(/\u094D(?:\s|[.,!?;:।]|$)/g) || []).length;
+        // 3. Consecutive vowel matras (impossible in valid Unicode Devanagari, e.g., "िै", "िा")
+        const doubleMatras = (text.match(/[\u093E-\u094C][\u093E-\u094C]/g) || []).length;
+
+        const score = leadingMatras + danglingHalants + doubleMatras * 2;
+        return score >= 4 || (score / Math.max(1, devanagariChars / 15)) >= 0.45;
+      }
+
+      // Extract structured paragraphs from PDF.js textContent using real X-coordinate spacing
+      function extractParagraphsFromTextItems(items) {
+        if (!items || items.length === 0) return [];
+        const lines = [];
+        let currentLine = '';
+        let lastY = null;
+        let lastEndX = null;
+        let lastHeight = 12;
+
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          const str = item.str;
+          if (str === undefined || str === null) continue;
+
+          const transform = item.transform || [1, 0, 0, 1, 0, 0];
+          const x = transform[4];
+          const y = transform[5];
+          const width = item.width || 0;
+          const height = Math.abs(transform[3]) || lastHeight || 12;
+
+          if (lastY !== null && Math.abs(y - lastY) > height * 0.6) {
+            lines.push({ text: currentLine.trim(), gap: Math.abs(y - lastY), height: height });
+            currentLine = str;
+          } else {
+            if (currentLine && str) {
+              const xGap = lastEndX !== null ? (x - lastEndX) : 0;
+              const startsWithMark = /^[\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962\u0963]/.test(str);
+              const endsWithHalant = /\u094D$/.test(currentLine);
+              // Only insert a space if there is an actual visual horizontal gap between PDF text runs
+              if (!currentLine.endsWith(' ') && !str.startsWith(' ') && !startsWithMark && !endsWithHalant && xGap > height * 0.18) {
+                currentLine += ' ' + str;
+              } else {
+                currentLine += str;
+              }
+            } else {
+              currentLine += str;
+            }
+          }
+          lastY = y;
+          lastEndX = x + width;
+          lastHeight = height;
+        }
+        if (currentLine.trim()) {
+          lines.push({ text: currentLine.trim(), gap: 0, height: lastHeight });
+        }
+
+        // Group lines into paragraphs based on vertical spacing or line-ending punctuation
+        const paragraphs = [];
+        let currentPara = '';
+
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          const cleanedLineText = cleanExtractedText(line.text);
+          if (!cleanedLineText || !hasSpeakableContent(cleanedLineText)) continue;
+          line.text = cleanedLineText;
+
+          if (!currentPara) {
+            currentPara = line.text;
+          } else {
+            const isLargeGap = line.gap > line.height * 1.65;
+            if (isLargeGap) {
+              paragraphs.push(currentPara);
+              currentPara = line.text;
+            } else if (currentPara.endsWith('-')) {
+              // Rejoin hyphenated word split across lines
+              currentPara = currentPara.slice(0, -1) + line.text;
+            } else {
+              currentPara += ' ' + line.text;
+            }
+          }
+        }
+        if (currentPara.trim()) paragraphs.push(currentPara.trim());
+
+        return paragraphs;
+      }
+
+      // Load PDF File
+      async function handlePdfFile(file) {
+        if (!file) return;
+        const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+        if (!isPdf) {
+          showToast('Please select a valid PDF file.', 'error');
+          return;
+        }
+
+        if (!window.pdfjsLib) {
+          showToast('PDF engine is still loading. Please try again in a moment.', 'error');
+          return;
+        }
+
+        stopSpeech();
+        els.uploadView.classList.add('hidden');
+        els.readerView.classList.add('hidden');
+        els.playerBar.classList.add('hidden');
+        els.loadingView.classList.remove('hidden');
+        els.loadingTitle.textContent = 'Reading ' + file.name + '...';
+        els.loadingSubtitle.textContent = 'Preparing document';
+        els.loadingBar.style.width = '8%';
+
+        try {
+          const arrayBuffer = await file.arrayBuffer();
+          const loadingTask = window.pdfjsLib.getDocument({ data: arrayBuffer });
+          const pdfDoc = await loadingTask.promise;
+          state.pdfDoc = pdfDoc;
+          const totalPages = pdfDoc.numPages;
+          const parsedPages = [];
+          let totalWords = 0;
+
+          for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+            const pct = Math.round((pageNum / totalPages) * 100);
+            els.loadingSubtitle.textContent = 'Extracting page ' + pageNum + ' of ' + totalPages;
+            els.loadingBar.style.width = pct + '%';
+
+            const page = await pdfDoc.getPage(pageNum);
+            const textContent = await page.getTextContent();
+            const paragraphs = extractParagraphsFromTextItems(textContent.items);
+            const pageModel = buildPageModel(pageNum, paragraphs);
+            parsedPages.push(pageModel);
+            totalWords += pageModel.wordCount;
+          }
+
+          openDocument(file.name, parsedPages);
+
+          if (totalWords === 0) {
+            showToast('No selectable text found. This PDF may be scanned images.', 'error');
+          } else {
+            showToast('Loaded ' + totalPages + ' page' + (totalPages > 1 ? 's' : '') + ' (' + totalWords.toLocaleString() + ' words)', 'success');
+          }
+        } catch (err) {
+          console.error('PDF parse error:', err);
+          els.loadingView.classList.add('hidden');
+          if (state.pages.length > 0) {
+            els.readerView.classList.remove('hidden');
+            els.playerBar.classList.remove('hidden');
+          } else {
+            els.uploadView.classList.remove('hidden');
+          }
+          showToast('Could not read PDF. Ensure it is not password-protected or corrupted.', 'error');
+        }
+      }
+
+      // Built-in Sample Document
+      function loadSampleDocument() {
+        stopSpeech();
+        state.pdfDoc = null;
+        const samplePages = [
+          buildPageModel(1, [
+            'Welcome to VoicePDF, your private browser-based PDF reader and speech studio.',
+            'Everything happens right on your device. When you upload a PDF, the text is extracted locally and spoken aloud using your browser\'s built-in speech voices.',
+            'Try clicking any sentence in this document to jump straight to that line. You can also adjust the reading speed, change the voice, or switch between light and dark themes at any time.'
+          ]),
+          buildPageModel(2, [
+            'Listening while reading helps improve comprehension and reduces eye strain during long study or research sessions.',
+            'Use the Spacebar to quickly play or pause, and the Left and Right arrow keys to step backward or forward sentence by sentence.',
+            'When Auto-advance pages is enabled in the settings panel, VoicePDF seamlessly turns the page and continues reading without interruption. Whenever you are ready, click Upload PDF in the top bar to listen to your own documents!'
+          ])
+        ];
+        openDocument('Sample Guide — VoicePDF.pdf', samplePages);
+        showToast('Sample document loaded. Press Play to listen!', 'success');
+      }
+
+      function openDocument(title, pages) {
+        state.docTitle = title;
+        state.pages = pages;
+        state.currentPageIdx = 0;
+        state.currentSentenceIdx = 0;
+        state.searchQuery = '';
+        els.searchInput.value = '';
+        els.clearSearchBtn.classList.add('hidden');
+        els.searchStatus.classList.add('hidden');
+
+        // Jump to first page that has text, if page 1 is blank
+        const firstTextPage = pages.findIndex(function (p) { return p.sentences.length > 0; });
+        if (firstTextPage >= 0) {
+          state.currentPageIdx = firstTextPage;
+        }
+
+        els.docTitleBadge.textContent = title;
+        els.docTitleBadge.classList.remove('hidden');
+        els.docTitleBadge.classList.add('sm:inline-block');
+        els.toggleSidebarBtn.classList.remove('hidden');
+        els.loadingView.classList.add('hidden');
+        els.uploadView.classList.add('hidden');
+        els.readerView.classList.remove('hidden');
+        els.playerBar.classList.remove('hidden');
+
+        autoSelectVoiceForCurrentPage();
+        renderPageList();
+        renderCurrentPage();
+        updatePlayerUI();
+        refreshIcons();
+      }
+
+      function autoSelectVoiceForCurrentPage() {
+        if (state.userChoseVoice || !state.voices.length) return;
+        const page = state.pages[state.currentPageIdx];
+        if (!page) return;
+        const sample = page.sentences.slice(0, 5).map(function (s) { return s.text; }).join(' ');
+        const hasDevanagari = /[\u0900-\u097F]/.test(sample);
+        if (hasDevanagari) {
+          const hiVoice = state.voices.find(function (v) { return /^hi/i.test(v.lang); });
+          if (hiVoice) {
+            state.selectedVoiceURI = hiVoice.voiceURI;
+            renderVoiceDropdown();
+          }
+        }
+      }
+
+      // Smart OCR Engine using PDF.js Canvas Render + Tesseract.js
+      async function runOcrOnPage(pageIdx, autoStartSpeech) {
+        if (!state.pdfDoc) {
+          showToast('Smart OCR works on uploaded PDF files.', 'error');
+          return;
+        }
+        if (!window.Tesseract) {
+          showToast('OCR engine is still loading. Please try again in a moment.', 'error');
+          return;
+        }
+        if (state.isOcrRunning) {
+          showToast('OCR is already running on a page.', 'info');
+          return;
+        }
+
+        const page = state.pages[pageIdx];
+        if (!page) return;
+
+        stopSpeech(false);
+        state.isOcrRunning = true;
+        els.garbledNotice.classList.add('hidden');
+        els.emptyPageNotice.classList.add('hidden');
+        els.ocrProgressBox.classList.remove('hidden');
+        els.ocrStatusText.textContent = 'Rendering Page ' + page.pageNum + ' for Smart OCR...';
+        els.ocrPctText.textContent = '10%';
+        els.ocrProgressBar.style.width = '10%';
+        els.ocrPageBtn.disabled = true;
+
+        try {
+          const pdfPage = await state.pdfDoc.getPage(page.pageNum);
+          const viewport = pdfPage.getViewport({ scale: 2.2 });
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          canvas.width = Math.floor(viewport.width);
+          canvas.height = Math.floor(viewport.height);
+
+          // Fill white background so transparent PDFs render crisply for OCR
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+          await pdfPage.render({ canvasContext: ctx, viewport: viewport }).promise;
+
+          const lang = state.ocrLang || 'hin+eng';
+          if (!state.ocrWorker || state.ocrWorkerLang !== lang) {
+            if (state.ocrWorker) {
+              try { await state.ocrWorker.terminate(); } catch (e) {}
+              state.ocrWorker = null;
+            }
+            els.ocrStatusText.textContent = 'Loading OCR language pack (' + lang + ')...';
+            els.ocrPctText.textContent = '25%';
+            els.ocrProgressBar.style.width = '25%';
+            state.ocrWorker = await window.Tesseract.createWorker(lang, 1, {
+              logger: function (m) {
+                if (!m || !state.isOcrRunning) return;
+                if (m.status === 'recognizing text' && typeof m.progress === 'number') {
+                  const pct = Math.min(99, Math.round(35 + m.progress * 64));
+                  els.ocrStatusText.textContent = 'Reading Page ' + page.pageNum + ' visually...';
+                  els.ocrPctText.textContent = pct + '%';
+                  els.ocrProgressBar.style.width = pct + '%';
+                } else if (m.status && m.status.includes('loading')) {
+                  els.ocrStatusText.textContent = 'Loading ' + lang + ' model...';
+                }
+              }
+            });
+            state.ocrWorkerLang = lang;
+          }
+
+          els.ocrStatusText.textContent = 'Reading Page ' + page.pageNum + ' visually...';
+          const result = await state.ocrWorker.recognize(canvas);
+          const rawText = (result && result.data && result.data.text) ? result.data.text : '';
+
+          // Split OCR text into clean paragraphs
+          const ocrParagraphs = rawText
+            .replace(/\r\n/g, '\n')
+            .split(/\n\s*\n+/)
+            .map(function (block) {
+              return cleanExtractedText(block.replace(/\n+/g, ' '));
+            })
+            .filter(function (p) { return p && hasSpeakableContent(p); });
+
+          const updatedPage = buildPageModel(page.pageNum, ocrParagraphs);
+          updatedPage.isOcr = true;
+          updatedPage.isGarbled = false;
+          state.pages[pageIdx] = updatedPage;
+
+          els.ocrProgressBox.classList.add('hidden');
+          state.isOcrRunning = false;
+          els.ocrPageBtn.disabled = false;
+
+          if (pageIdx === state.currentPageIdx) {
+            state.currentSentenceIdx = 0;
+            autoSelectVoiceForCurrentPage();
+            renderPageList();
+            renderCurrentPage();
+            updatePlayerUI();
+            showToast('Page ' + page.pageNum + ' cleaned with Smart OCR (' + updatedPage.wordCount + ' words)', 'success');
+            if (autoStartSpeech && updatedPage.sentences.length > 0) {
+              playFromCurrent();
+            }
+          }
+        } catch (err) {
+          console.error('OCR error:', err);
+          els.ocrProgressBox.classList.add('hidden');
+          state.isOcrRunning = false;
+          els.ocrPageBtn.disabled = false;
+          renderCurrentPage();
+          showToast('Smart OCR failed. Check your internet connection and try again.', 'error');
+        }
+      }
+
+      // Render Sidebar Page List
+      function renderPageList() {
+        els.pageCountPill.textContent = String(state.pages.length);
+        els.pageListContainer.innerHTML = '';
+
+        const query = state.searchQuery.trim().toLowerCase();
+        let matchCount = 0;
+
+        state.pages.forEach(function (page, idx) {
+          const fullText = page.sentences.map(function (s) { return s.text; }).join(' ');
+          const matchesSearch = !query || fullText.toLowerCase().includes(query);
+          if (query && !matchesSearch) return;
+          if (query && matchesSearch) matchCount++;
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          const isActive = idx === state.currentPageIdx;
+          btn.className = 'w-full text-left px-3 py-2 rounded-xl text-xs transition-colors flex items-center justify-between gap-2 ' +
+            (isActive
+              ? 'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 font-semibold border border-indigo-200/70 dark:border-indigo-800/60'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800');
+
+          const leftSpan = document.createElement('span');
+          leftSpan.textContent = 'Page ' + page.pageNum;
+
+          const rightSpan = document.createElement('span');
+          rightSpan.className = 'text-[11px] opacity-70';
+          rightSpan.textContent = page.wordCount > 0 ? page.wordCount + 'w' : 'Empty';
+
+          btn.appendChild(leftSpan);
+          btn.appendChild(rightSpan);
+
+          btn.addEventListener('click', function () {
+            goToPage(idx, state.isPlaying);
+            closeMobileDrawers();
+          });
+
+          els.pageListContainer.appendChild(btn);
+        });
+
+        if (query) {
+          els.searchStatus.classList.remove('hidden');
+          els.searchStatus.textContent = matchCount + ' matching page' + (matchCount === 1 ? '' : 's');
+        } else {
+          els.searchStatus.classList.add('hidden');
+        }
+      }
+
+      function setEditMode(editing) {
+        state.isEditingPage = editing;
+        if (editing) {
+          stopSpeech(false);
+          const page = state.pages[state.currentPageIdx];
+          const rawText = page ? page.paragraphs.map(function (p) {
+            return p.map(function (s) { return s.text; }).join(' ');
+          }).join('\n\n') : '';
+          els.pageEditorTextarea.value = rawText;
+          els.pageEditorBox.classList.remove('hidden');
+          els.readerContent.classList.add('hidden');
+          els.emptyPageNotice.classList.add('hidden');
+          els.readerArticle.classList.remove('hidden');
+          els.pageEditorTextarea.focus();
+        } else {
+          els.pageEditorBox.classList.add('hidden');
+          els.readerContent.classList.remove('hidden');
+        }
+      }
+
+      // Render Active Page Sentences
+      function renderCurrentPage() {
+        if (state.isEditingPage) setEditMode(false);
+        const page = state.pages[state.currentPageIdx];
+        if (!page) return;
+
+        els.currentPageLabel.textContent = 'Page ' + page.pageNum + ' of ' + state.pages.length;
+        els.prevPageBtn.disabled = state.currentPageIdx === 0;
+        els.nextPageBtn.disabled = state.currentPageIdx === state.pages.length - 1;
+        els.pageStatsLabel.textContent = page.wordCount.toLocaleString() + ' words • ' + page.sentences.length + ' sentences';
+
+        els.readerContent.innerHTML = '';
+
+        els.ocrPageBtn.classList.toggle('hidden', !state.pdfDoc);
+        els.emptyOcrBtn.classList.toggle('hidden', !state.pdfDoc);
+
+        if (page.sentences.length === 0) {
+          els.garbledNotice.classList.add('hidden');
+          els.emptyPageNotice.classList.remove('hidden');
+          els.readerArticle.classList.add('hidden');
+          return;
+        }
+
+        els.emptyPageNotice.classList.add('hidden');
+        els.garbledNotice.classList.toggle('hidden', !(page.isGarbled && state.pdfDoc && !page.isOcr));
+        els.readerArticle.classList.remove('hidden');
+
+        const query = state.searchQuery.trim().toLowerCase();
+
+        page.paragraphs.forEach(function (sentenceList) {
+          const pEl = document.createElement('p');
+          pEl.className = 'leading-relaxed';
+
+          sentenceList.forEach(function (sObj, i) {
+            const span = document.createElement('span');
+            span.className = 'sentence-span';
+            span.dataset.sentenceIdx = String(sObj.idx);
+            span.textContent = sObj.text;
+
+            if (query && sObj.text.toLowerCase().includes(query)) {
+              span.classList.add('underline', 'decoration-amber-400', 'decoration-2', 'underline-offset-4');
+            }
+
+            if (sObj.idx === state.currentSentenceIdx) {
+              span.classList.add('sentence-active');
+            }
+
+            span.addEventListener('click', function () {
+              state.currentSentenceIdx = sObj.idx;
+              highlightActiveSentence(true);
+              playFromCurrent();
+            });
+
+            pEl.appendChild(span);
+            if (i < sentenceList.length - 1) {
+              pEl.appendChild(document.createTextNode(' '));
+            }
+          });
+
+          els.readerContent.appendChild(pEl);
+        });
+      }
+
+      function highlightActiveSentence(shouldScroll) {
+        const spans = els.readerContent.querySelectorAll('.sentence-span');
+        let activeEl = null;
+        spans.forEach(function (sp) {
+          const idx = Number(sp.dataset.sentenceIdx);
+          if (idx === state.currentSentenceIdx) {
+            sp.classList.add('sentence-active');
+            activeEl = sp;
+          } else {
+            sp.classList.remove('sentence-active');
+          }
+        });
+
+        if (shouldScroll && state.autoScroll && activeEl) {
+          activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }
+
+      function goToPage(pageIdx, autoStart) {
+        if (pageIdx < 0 || pageIdx >= state.pages.length) return;
+        stopSpeech(false);
+        state.currentPageIdx = pageIdx;
+        state.currentSentenceIdx = 0;
+        autoSelectVoiceForCurrentPage();
+        renderPageList();
+        renderCurrentPage();
+        updatePlayerUI();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        const targetPage = state.pages[pageIdx];
+        if (state.autoOcr && state.pdfDoc && targetPage && !targetPage.isOcr && (targetPage.isGarbled || targetPage.sentences.length === 0)) {
+          runOcrOnPage(pageIdx, autoStart);
+        } else if (autoStart) {
+          playFromCurrent();
+        }
+      }
+
+      // Speech Synthesis Engine
+      function getSelectedVoice() {
+        if (!state.voices.length) return null;
+        if (state.selectedVoiceURI) {
+          const found = state.voices.find(function (v) { return v.voiceURI === state.selectedVoiceURI; });
+          if (found) return found;
+        }
+        return state.voices[0] || null;
+      }
+
+      function populateVoices() {
+        if (!('speechSynthesis' in window)) {
+          els.voiceSelect.innerHTML = '<option value="">Speech not supported in this browser</option>';
+          return;
+        }
+        const voices = window.speechSynthesis.getVoices() || [];
+        if (!voices.length) return;
+
+        state.voices = voices;
+
+        // Populate language filter options
+        const langs = Array.from(new Set(voices.map(function (v) {
+          return (v.lang || 'unknown').split('-')[0].toLowerCase();
+        }))).sort();
+
+        const currentLang = state.langFilter;
+        els.langFilterSelect.innerHTML = '<option value="all">All Languages (' + voices.length + ')</option>';
+        langs.forEach(function (code) {
+          const opt = document.createElement('option');
+          opt.value = code;
+          let label = code.toUpperCase();
+          try {
+            if (window.Intl && Intl.DisplayNames) {
+              const dn = new Intl.DisplayNames(['en'], { type: 'language' });
+              label = dn.of(code) + ' (' + code.toUpperCase() + ')';
+            }
+          } catch (e) {}
+          opt.textContent = label;
+          if (code === currentLang) opt.selected = true;
+          els.langFilterSelect.appendChild(opt);
+        });
+
+        renderVoiceDropdown();
+      }
+
+      function renderVoiceDropdown() {
+        const filtered = state.langFilter === 'all'
+          ? state.voices
+          : state.voices.filter(function (v) {
+              return (v.lang || '').toLowerCase().startsWith(state.langFilter);
+            });
+
+        els.voiceSelect.innerHTML = '';
+        if (!filtered.length) {
+          els.voiceSelect.innerHTML = '<option value="">No voices for this language</option>';
+          return;
+        }
+
+        // Default to an English natural/default voice if none chosen yet
+        if (!state.selectedVoiceURI) {
+          const preferred = filtered.find(function (v) { return v.default; }) ||
+            filtered.find(function (v) { return /^en/i.test(v.lang); }) ||
+            filtered[0];
+          if (preferred) state.selectedVoiceURI = preferred.voiceURI;
+        }
+
+        filtered.forEach(function (v) {
+          const opt = document.createElement('option');
+          opt.value = v.voiceURI;
+          opt.textContent = v.name + ' (' + v.lang + ')';
+          if (v.voiceURI === state.selectedVoiceURI) opt.selected = true;
+          els.voiceSelect.appendChild(opt);
+        });
+
+        // If selected voice isn't in filtered list, pick first filtered voice
+        if (!filtered.some(function (v) { return v.voiceURI === state.selectedVoiceURI; })) {
+          state.selectedVoiceURI = filtered[0].voiceURI;
+          els.voiceSelect.value = state.selectedVoiceURI;
+        }
+      }
+
+      function speakCurrentSentence() {
+        if (!('speechSynthesis' in window)) {
+          showToast('Your browser does not support Web Speech synthesis.', 'error');
+          return;
+        }
+
+        const page = state.pages[state.currentPageIdx];
+        if (!page || page.sentences.length === 0) {
+          if (state.autoAdvance && state.currentPageIdx < state.pages.length - 1) {
+            goToPage(state.currentPageIdx + 1, true);
+          } else {
+            stopSpeech(true);
+            showToast('No text to speak on this page.', 'error');
+          }
+          return;
+        }
+
+        if (state.currentSentenceIdx >= page.sentences.length) {
+          if (state.autoAdvance && state.currentPageIdx < state.pages.length - 1) {
+            goToPage(state.currentPageIdx + 1, true);
+          } else {
+            stopSpeech(true);
+            showToast('Finished reading document.', 'success');
+          }
+          return;
+        }
+
+        const sessionId = ++state.speechSessionId;
+        window.speechSynthesis.cancel();
+
+        const sentenceObj = page.sentences[state.currentSentenceIdx];
+        const spokenText = prepareTextForSpeech(sentenceObj.text);
+
+        // Auto-skip chunks that contain no speakable letters or numbers
+        if (!hasSpeakableContent(spokenText)) {
+          if (state.currentSentenceIdx < page.sentences.length - 1) {
+            state.currentSentenceIdx++;
+            speakCurrentSentence();
+          } else if (state.autoAdvance && state.currentPageIdx < state.pages.length - 1) {
+            goToPage(state.currentPageIdx + 1, true);
+          } else {
+            state.isPlaying = false;
+            state.isPaused = false;
+            updatePlayerUI();
+          }
+          return;
+        }
+
+        const utterance = new SpeechSynthesisUtterance(spokenText);
+        const voice = getSelectedVoice();
+        if (voice) utterance.voice = voice;
+        utterance.rate = state.rate;
+        utterance.pitch = state.pitch;
+
+        utterance.onstart = function () {
+          if (sessionId !== state.speechSessionId) return;
+          state.isPlaying = true;
+          state.isPaused = false;
+          highlightActiveSentence(true);
+          updatePlayerUI();
+        };
+
+        utterance.onend = function () {
+          if (sessionId !== state.speechSessionId) return;
+          if (!state.isPlaying || state.isPaused) return;
+
+          if (state.currentSentenceIdx < page.sentences.length - 1) {
+            state.currentSentenceIdx++;
+            speakCurrentSentence();
+          } else if (state.autoAdvance && state.currentPageIdx < state.pages.length - 1) {
+            goToPage(state.currentPageIdx + 1, true);
+          } else {
+            state.isPlaying = false;
+            state.isPaused = false;
+            updatePlayerUI();
+            showToast('Finished reading.', 'success');
+          }
+        };
+
+        utterance.onerror = function (ev) {
+          if (sessionId !== state.speechSessionId) return;
+          if (ev && (ev.error === 'interrupted' || ev.error === 'canceled')) return;
+          state.isPlaying = false;
+          state.isPaused = false;
+          updatePlayerUI();
+          showToast('Speech playback error: ' + (ev && ev.error ? ev.error : 'unknown'), 'error');
+        };
+
+        state.isPlaying = true;
+        state.isPaused = false;
+        highlightActiveSentence(true);
+        updatePlayerUI();
+        window.speechSynthesis.speak(utterance);
+      }
+
+      function playFromCurrent() {
+        speakCurrentSentence();
+      }
+
+      function togglePlayPause() {
+        if (!state.pages.length) return;
+        if (!('speechSynthesis' in window)) {
+          showToast('Speech synthesis is not available in this browser.', 'error');
+          return;
+        }
+
+        if (state.isPlaying && !state.isPaused) {
+          window.speechSynthesis.pause();
+          state.isPaused = true;
+          updatePlayerUI();
+        } else if (state.isPaused) {
+          window.speechSynthesis.resume();
+          state.isPaused = false;
+          updatePlayerUI();
+        } else {
+          playFromCurrent();
+        }
+      }
+
+      function stopSpeech(resetSentence) {
+        state.speechSessionId++;
+        if ('speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+        }
+        state.isPlaying = false;
+        state.isPaused = false;
+        if (resetSentence) {
+          state.currentSentenceIdx = 0;
+          highlightActiveSentence(false);
+        }
+        updatePlayerUI();
+      }
+
+      function stepSentence(delta) {
+        const page = state.pages[state.currentPageIdx];
+        if (!page || !page.sentences.length) return;
+
+        const nextIdx = state.currentSentenceIdx + delta;
+        if (nextIdx >= 0 && nextIdx < page.sentences.length) {
+          state.currentSentenceIdx = nextIdx;
+          highlightActiveSentence(true);
+          if (state.isPlaying && !state.isPaused) {
+            speakCurrentSentence();
+          } else {
+            updatePlayerUI();
+          }
+        } else if (delta > 0 && state.currentPageIdx < state.pages.length - 1) {
+          goToPage(state.currentPageIdx + 1, state.isPlaying && !state.isPaused);
+        } else if (delta < 0 && state.currentPageIdx > 0) {
+          const prevPageIdx = state.currentPageIdx - 1;
+          const prevPage = state.pages[prevPageIdx];
+          const wasPlaying = state.isPlaying && !state.isPaused;
+          stopSpeech(false);
+          state.currentPageIdx = prevPageIdx;
+          state.currentSentenceIdx = Math.max(0, prevPage.sentences.length - 1);
+          renderPageList();
+          renderCurrentPage();
+          updatePlayerUI();
+          if (wasPlaying) speakCurrentSentence();
+        }
+      }
+
+      // Update Bottom Player UI & Remaining Time
+      function updatePlayerUI() {
+        const page = state.pages[state.currentPageIdx];
+        const totalSentences = page ? page.sentences.length : 0;
+        const currentNum = totalSentences > 0 ? Math.min(state.currentSentenceIdx + 1, totalSentences) : 0;
+        const pct = totalSentences > 0 ? Math.round((currentNum / totalSentences) * 100) : 0;
+
+        els.progressFill.style.width = pct + '%';
+
+        if (state.isPlaying && !state.isPaused) {
+          els.playerStatusLine.textContent = 'Speaking aloud...';
+          els.eqIndicator.classList.add('eq-playing');
+          els.playPauseIcon.setAttribute('data-lucide', 'pause');
+        } else if (state.isPaused) {
+          els.playerStatusLine.textContent = 'Paused';
+          els.eqIndicator.classList.remove('eq-playing');
+          els.playPauseIcon.setAttribute('data-lucide', 'play');
+        } else {
+          els.playerStatusLine.textContent = 'Ready to read';
+          els.eqIndicator.classList.remove('eq-playing');
+          els.playPauseIcon.setAttribute('data-lucide', 'play');
+        }
+
+        const pageLabel = page ? 'Page ' + page.pageNum + ' of ' + state.pages.length : 'No document';
+        els.playerMetaLine.textContent = pageLabel + ' • Sentence ' + currentNum + ' of ' + totalSentences;
+
+        // Calculate remaining listening time across current + remaining pages
+        let remainingWords = 0;
+        if (page) {
+          for (let i = state.currentSentenceIdx; i < page.sentences.length; i++) {
+            remainingWords += countWords(page.sentences[i].text);
+          }
+          for (let p = state.currentPageIdx + 1; p < state.pages.length; p++) {
+            remainingWords += state.pages[p].wordCount;
+          }
+        }
+        const wordsPerMinute = 160 * state.rate;
+        const minsLeft = wordsPerMinute > 0 ? Math.ceil(remainingWords / wordsPerMinute) : 0;
+        els.timeRemainingLabel.textContent = remainingWords === 0 ? 'Done' : '~' + minsLeft + ' min left';
+
+        els.quickRateBtn.textContent = state.rate.toFixed(1) + 'x';
+        refreshIcons();
+      }
+
+      function setRate(newRate) {
+        state.rate = Math.max(0.5, Math.min(2.0, Number(newRate) || 1.0));
+        els.rateSlider.value = String(state.rate);
+        els.rateValueLabel.textContent = state.rate.toFixed(1) + 'x';
+        els.quickRateBtn.textContent = state.rate.toFixed(1) + 'x';
+
+        document.querySelectorAll('.rate-preset-btn').forEach(function (btn) {
+          const val = Number(btn.dataset.rate);
+          const active = Math.abs(val - state.rate) < 0.04;
+          btn.className = 'rate-preset-btn py-1 rounded-lg text-[11px] font-medium border transition-colors ' +
+            (active
+              ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800');
+        });
+
+        if (state.isPlaying && !state.isPaused) {
+          speakCurrentSentence();
+        } else {
+          updatePlayerUI();
+        }
+      }
+
+      // Theme & Font Size
+      function applyTheme(isDark) {
+        state.darkMode = isDark;
+        document.documentElement.classList.toggle('dark', isDark);
+        els.themeIcon.setAttribute('data-lucide', isDark ? 'sun' : 'moon');
+        try { localStorage.setItem('voicepdf_dark', isDark ? '1' : '0'); } catch (e) {}
+        refreshIcons();
+      }
+
+      function applyFontSize(size) {
+        state.fontSize = Math.max(14, Math.min(28, size));
+        els.readerContent.style.fontSize = state.fontSize + 'px';
+        try { localStorage.setItem('voicepdf_fontsize', String(state.fontSize)); } catch (e) {}
+      }
+
+      // Mobile Drawers
+      function openMobileDrawer(panelEl, side) {
+        closeMobileDrawers();
+        els.drawerBackdrop.classList.remove('hidden');
+        panelEl.classList.remove('hidden');
+        panelEl.classList.add('fixed', 'top-16', 'bottom-20', 'z-50', 'w-72', 'shadow-2xl');
+        panelEl.classList.add(side === 'left' ? 'left-3' : 'right-3');
+      }
+
+      function closeMobileDrawers() {
+        els.drawerBackdrop.classList.add('hidden');
+        [els.pagesSidebar, els.settingsSidebar].forEach(function (panel) {
+          panel.classList.remove('fixed', 'top-16', 'bottom-20', 'z-50', 'w-72', 'shadow-2xl', 'left-3', 'right-3');
+          panel.classList.add('hidden');
+        });
+      }
+
+      // Copy Page Text
+      function copyCurrentPageText() {
+        const page = state.pages[state.currentPageIdx];
+        if (!page || !page.sentences.length) {
+          showToast('Nothing to copy on this page.', 'error');
+          return;
+        }
+        const text = page.paragraphs.map(function (p) {
+          return p.map(function (s) { return s.text; }).join(' ');
+        }).join('\n\n');
+
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () {
+            showToast('Page text copied to clipboard.', 'success');
+          }).catch(function () {
+            fallbackCopy(text);
+          });
+        } else {
+          fallbackCopy(text);
+        }
+      }
+
+      function fallbackCopy(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('Page text copied to clipboard.', 'success');
+        } catch (e) {
+          showToast('Could not copy text.', 'error');
+        }
+        ta.remove();
+      }
+
+      // Event Bindings
+      els.browsePdfBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        els.pdfFileInput.click();
+      });
+
+      els.uploadHeaderBtn.addEventListener('click', function () {
+        els.pdfFileInput.click();
+      });
+
+      els.loadSampleBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        loadSampleDocument();
+      });
+
+      els.dropZone.addEventListener('click', function () {
+        els.pdfFileInput.click();
+      });
+
+      els.pdfFileInput.addEventListener('change', function (e) {
+        const file = e.target.files && e.target.files[0];
+        if (file) handlePdfFile(file);
+        e.target.value = '';
+      });
+
+      // Drag and Drop
+      ['dragenter', 'dragover'].forEach(function (evName) {
+        els.dropZone.addEventListener(evName, function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          els.dropZone.classList.add('dropzone-active');
+        });
+      });
+
+      ['dragleave', 'drop'].forEach(function (evName) {
+        els.dropZone.addEventListener(evName, function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          els.dropZone.classList.remove('dropzone-active');
+        });
+      });
+
+      els.dropZone.addEventListener('drop', function (e) {
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) handlePdfFile(file);
+      });
+
+      // Page Navigation
+      els.prevPageBtn.addEventListener('click', function () {
+        goToPage(state.currentPageIdx - 1, false);
+      });
+      els.nextPageBtn.addEventListener('click', function () {
+        goToPage(state.currentPageIdx + 1, false);
+      });
+
+      // Search
+      els.searchInput.addEventListener('input', function (e) {
+        state.searchQuery = e.target.value;
+        els.clearSearchBtn.classList.toggle('hidden', !state.searchQuery);
+        renderPageList();
+        renderCurrentPage();
+      });
+
+      els.clearSearchBtn.addEventListener('click', function () {
+        state.searchQuery = '';
+        els.searchInput.value = '';
+        els.clearSearchBtn.classList.add('hidden');
+        renderPageList();
+        renderCurrentPage();
+      });
+
+      els.editPageTextBtn.addEventListener('click', function () {
+        setEditMode(!state.isEditingPage);
+      });
+
+      els.cancelPageEditBtn.addEventListener('click', function () {
+        setEditMode(false);
+        renderCurrentPage();
+      });
+
+      els.savePageEditBtn.addEventListener('click', function () {
+        const page = state.pages[state.currentPageIdx];
+        if (!page) return;
+        const editedParagraphs = els.pageEditorTextarea.value
+          .split(/\n\s*\n+/)
+          .map(function (p) { return p.trim(); })
+          .filter(Boolean);
+        state.pages[state.currentPageIdx] = buildPageModel(page.pageNum, editedParagraphs);
+        state.currentSentenceIdx = 0;
+        setEditMode(false);
+        renderPageList();
+        renderCurrentPage();
+        updatePlayerUI();
+        showToast('Page text updated.', 'success');
+      });
+
+      els.copyPageTextBtn.addEventListener('click', copyCurrentPageText);
+
+      // Transport Controls
+      els.playPauseBtn.addEventListener('click', togglePlayPause);
+      els.stopBtn.addEventListener('click', function () { stopSpeech(true); });
+      els.prevSentenceBtn.addEventListener('click', function () { stepSentence(-1); });
+      els.nextSentenceBtn.addEventListener('click', function () { stepSentence(1); });
+
+      els.progressTrack.addEventListener('click', function (e) {
+        const page = state.pages[state.currentPageIdx];
+        if (!page || !page.sentences.length) return;
+        const rect = els.progressTrack.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        state.currentSentenceIdx = Math.min(page.sentences.length - 1, Math.floor(ratio * page.sentences.length));
+        highlightActiveSentence(true);
+        if (state.isPlaying && !state.isPaused) {
+          speakCurrentSentence();
+        } else {
+          updatePlayerUI();
+        }
+      });
+
+      // Settings Controls
+      els.langFilterSelect.addEventListener('change', function (e) {
+        state.langFilter = e.target.value;
+        renderVoiceDropdown();
+        if (state.isPlaying && !state.isPaused) speakCurrentSentence();
+      });
+
+      els.voiceSelect.addEventListener('change', function (e) {
+        state.selectedVoiceURI = e.target.value;
+        state.userChoseVoice = true;
+        if (state.isPlaying && !state.isPaused) speakCurrentSentence();
+      });
+
+      els.ocrPageBtn.addEventListener('click', function () {
+        runOcrOnPage(state.currentPageIdx, false);
+      });
+
+      els.fixGarbledOcrBtn.addEventListener('click', function () {
+        state.autoOcr = true;
+        els.autoOcrToggle.checked = true;
+        runOcrOnPage(state.currentPageIdx, false);
+      });
+
+      els.emptyOcrBtn.addEventListener('click', function () {
+        runOcrOnPage(state.currentPageIdx, false);
+      });
+
+      els.ocrLangSelect.addEventListener('change', function (e) {
+        state.ocrLang = e.target.value;
+      });
+
+      els.autoOcrToggle.addEventListener('change', function (e) {
+        state.autoOcr = e.target.checked;
+      });
+
+      els.rateSlider.addEventListener('input', function (e) {
+        setRate(parseFloat(e.target.value));
+      });
+
+      document.querySelectorAll('.rate-preset-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          setRate(parseFloat(btn.dataset.rate));
+        });
+      });
+
+      els.quickRateBtn.addEventListener('click', function () {
+        const steps = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+        const next = steps.find(function (s) { return s > state.rate + 0.01; }) || steps[0];
+        setRate(next);
+      });
+
+      els.pitchSlider.addEventListener('input', function (e) {
+        state.pitch = parseFloat(e.target.value);
+        els.pitchValueLabel.textContent = state.pitch.toFixed(1);
+        if (state.isPlaying && !state.isPaused) speakCurrentSentence();
+      });
+
+      els.cleanSpeechToggle.addEventListener('change', function (e) {
+        state.cleanSpecialChars = e.target.checked;
+        if (state.isPlaying && !state.isPaused) speakCurrentSentence();
+      });
+
+      els.autoAdvanceToggle.addEventListener('change', function (e) {
+        state.autoAdvance = e.target.checked;
+      });
+
+      els.autoScrollToggle.addEventListener('change', function (e) {
+        state.autoScroll = e.target.checked;
+      });
+
+      // Theme & Font
+      els.themeToggleBtn.addEventListener('click', function () {
+        applyTheme(!state.darkMode);
+      });
+
+      els.fontDecBtn.addEventListener('click', function () {
+        applyFontSize(state.fontSize - 2);
+      });
+
+      els.fontIncBtn.addEventListener('click', function () {
+        applyFontSize(state.fontSize + 2);
+      });
+
+      // Mobile Drawer Toggles
+      els.toggleSidebarBtn.addEventListener('click', function () {
+        if (els.pagesSidebar.classList.contains('fixed')) {
+          closeMobileDrawers();
+        } else {
+          openMobileDrawer(els.pagesSidebar, 'left');
+        }
+      });
+
+      els.toggleSettingsBtn.addEventListener('click', function () {
+        if (els.settingsSidebar.classList.contains('fixed')) {
+          closeMobileDrawers();
+        } else {
+          openMobileDrawer(els.settingsSidebar, 'right');
+        }
+      });
+
+      els.closeSettingsBtn.addEventListener('click', closeMobileDrawers);
+      els.drawerBackdrop.addEventListener('click', closeMobileDrawers);
+
+      // Keyboard Shortcuts
+      document.addEventListener('keydown', function (e) {
+        const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+        if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+        if (!state.pages.length) return;
+
+        if (e.code === 'Space') {
+          e.preventDefault();
+          togglePlayPause();
+        } else if (e.code === 'ArrowRight') {
+          e.preventDefault();
+          stepSentence(1);
+        } else if (e.code === 'ArrowLeft') {
+          e.preventDefault();
+          stepSentence(-1);
+        }
+      });
+
+      // Cleanup on page unload
+      window.addEventListener('beforeunload', function () {
+        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      });
+
+      // Init
+      try {
+        const savedDark = localStorage.getItem('voicepdf_dark');
+        if (savedDark === '1') applyTheme(true);
+        const savedFont = localStorage.getItem('voicepdf_fontsize');
+        if (savedFont) applyFontSize(Number(savedFont));
+      } catch (e) {}
+
+      if ('speechSynthesis' in window) {
+        populateVoices();
+        window.speechSynthesis.onvoiceschanged = populateVoices;
+      }
+
+      refreshIcons();
+    })();
+  </script>
+</body>
+</html>
